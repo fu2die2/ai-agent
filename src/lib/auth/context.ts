@@ -17,7 +17,9 @@ export type RequestContext = {
 const storage = new AsyncLocalStorage<RequestContext>();
 let fallback: RequestContext | undefined;
 
-export function runWithContext<T>(context: RequestContext, fn: () => T): T {
+export function runWithContext<T>(context: RequestContext, fn: () => Promise<T>): Promise<T>;
+export function runWithContext<T>(context: RequestContext, fn: () => T): T;
+export function runWithContext<T>(context: RequestContext, fn: () => T | Promise<T>): T | Promise<T> {
   const previous = fallback;
   fallback = context;
   const restore = () => {
@@ -28,8 +30,8 @@ export function runWithContext<T>(context: RequestContext, fn: () => T): T {
       storage.enterWith(context);
       return fn();
     });
-    if (result && typeof (result as { then?: unknown }).then === "function") {
-      return (result as Promise<unknown>).finally(restore) as T;
+    if (result instanceof Promise) {
+      return result.finally(restore);
     }
     restore();
     return result;
