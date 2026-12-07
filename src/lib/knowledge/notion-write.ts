@@ -14,6 +14,7 @@ import {
   type DataSourceObjectResponse,
   type PageObjectResponse,
 } from "@notionhq/client";
+import { getRequestContext } from "@/lib/auth/context";
 import {
   getNotionClient,
   notionDatabaseId,
@@ -635,6 +636,30 @@ export async function listNotionDatabases(query?: string): Promise<NotionDatabas
   return items;
 }
 
+/** Integration が見えるページを search で列挙する（RAG 範囲の候補）。 */
+export async function listSearchPages(query?: string): Promise<NotionPageSummary[]> {
+  const client = getNotionClient();
+  const needle = query?.trim();
+  const items: NotionPageSummary[] = [];
+  let cursor: string | undefined;
+
+  do {
+    const response = await client.search({
+      query: needle || undefined,
+      filter: { property: "object", value: "page" },
+      start_cursor: cursor,
+      page_size: 100,
+    });
+    for (const result of response.results) {
+      if (!isFullPage(result) || result.in_trash) continue;
+      items.push(asSummary(result));
+    }
+    cursor = response.has_more ? (response.next_cursor ?? undefined) : undefined;
+  } while (cursor);
+
+  return items;
+}
+
 /** 名前の完全一致を優先し、無ければ部分一致の先頭。 */
 export async function findDatabaseByTitle(title: string) {
   const databases = await listNotionDatabases(title);
@@ -644,8 +669,10 @@ export async function findDatabaseByTitle(title: string) {
 
 export const LEARNING_DATABASE_TITLE = "学習";
 
-/** 学習 DB の ID。環境変数を優先し、無ければタイトル「学習」で探す。 */
+/** 学習 DB の ID。ユーザー設定 → 環境変数 → タイトル「学習」。 */
 export async function resolveLearningDatabaseId() {
+  const fromUser = getRequestContext()?.learningDatabaseId?.trim();
+  if (fromUser) return fromUser;
   const fromEnv = notionLearningDatabaseId().trim();
   if (fromEnv) return fromEnv;
   const found = await findDatabaseByTitle(LEARNING_DATABASE_TITLE);

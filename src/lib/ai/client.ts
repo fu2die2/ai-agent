@@ -15,13 +15,19 @@ import {
 
 let client: GoogleGenerativeAI | null = null;
 
-/** 希望モデルが 429/503 のときに順に倒す候補。無料枠で動きやすいものを前に置く。 */
-const FALLBACK_MODELS = [
-  "gemini-3.5-flash-lite",
-  "gemini-2.5-flash",
+const DEFAULT_MODEL = "gemini-3.5-flash-lite";
+
+/** 希望モデルが 429/503/廃止のときに順に倒す候補。提供中の Flash だけ置く。 */
+const FALLBACK_MODELS = [DEFAULT_MODEL, "gemini-2.5-flash"];
+
+/** API が 404 を返す既知の廃止モデル。環境変数に残っていても候補から外す。 */
+const RETIRED_MODELS = [
   "gemini-2.0-flash",
   "gemini-2.0-flash-lite",
-  "gemini-3.8-flash",
+  "gemini-1.5-flash",
+  "gemini-1.5-pro",
+  "gemini-1.5-flash-latest",
+  "gemini-pro",
 ];
 
 const RETRIES_ON_UNAVAILABLE = 2;
@@ -31,15 +37,26 @@ export function hasGeminiKey() {
   return Boolean(process.env.GEMINI_API_KEY);
 }
 
-/** 希望モデル名。未指定なら 3.5-flash-lite。 */
+/** 希望モデル名。未指定・廃止モデルなら 3.5-flash-lite。 */
 export function getModel() {
-  return process.env.GEMINI_MODEL ?? "gemini-3.5-flash-lite";
+  const preferred = process.env.GEMINI_MODEL?.trim();
+  if (preferred && !isListedRetired(preferred)) {
+    return preferred;
+  }
+  return DEFAULT_MODEL;
 }
 
-/** 希望モデルを先頭に、重複を除いたフォールバック順。 */
+function isListedRetired(modelName: string) {
+  const name = modelName.replace(/^models\//, "");
+  return RETIRED_MODELS.some(
+    (retired) => name === retired || name.startsWith(`${retired}-`),
+  );
+}
+
+/** 希望モデルを先頭に、廃止モデルと重複を除いたフォールバック順。 */
 function modelCandidates() {
   const preferred = getModel();
-  return [preferred, ...FALLBACK_MODELS.filter((model) => model !== preferred)];
+  return [...new Set([preferred, ...FALLBACK_MODELS])].filter((model) => !isListedRetired(model));
 }
 
 /** unknown な catch 値を文字列にする。 */
@@ -68,9 +85,33 @@ export function isUnavailableError(error: unknown) {
   );
 }
 
-/** フォールバック対象のエラーか（429 または 503）。 */
+/** 廃止・未提供のモデルか。同じモデルを再試行せず次へ進む。 */
+export function isRetiredModelError(error: unknown) {
+  const message = errorMessage(error);
+  return (
+    message.includes("404") ||
+    message.includes("no longer available") ||
+    message.includes("is not found") ||
+    message.includes("not found for API version")
+  );
+}
+
+/** モデル ID 自体が無い 404 か。検索ツール非対応の 404 は含めない。 */
+function isModelMissingError(error: unknown, modelName: string) {
+  if (!isRetiredModelError(error)) return false;
+  const message = errorMessage(error);
+  const name = modelName.replace(/^models\//, "");
+  return (
+    message.includes(`models/${name}`) ||
+    message.includes(`model '${name}'`) ||
+    message.includes(`model "${name}"`) ||
+    /not found for API version/i.test(message)
+  );
+}
+
+/** フォールバック対象のエラーか。 */
 function isRetryableError(error: unknown) {
-  return isQuotaError(error) || isUnavailableError(error);
+  return isQuotaError(error) || isUnavailableError(error) || isRetiredModelError(error);
 }
 
 /** 指定ミリ秒待つ。503 リトライの間隔用。 */
@@ -126,6 +167,13 @@ async function withModelFallback<T>(run: (modelName: string) => Promise<T>): Pro
         return await run(modelName);
       } catch (error) {
         lastError = error;
+        if (isRetiredModelError(error)) {
+          break;
+        }
+        // 「currently unavailable」はリトライしても同じなので次モデルへ
+        if (isUnavailableError(error) && errorMessage(error).includes("currently unavailable")) {
+          break;
+        }
         if (isUnavailableError(error) && attempt < RETRIES_ON_UNAVAILABLE) {
           await sleep(700 * (attempt + 1));
           continue;
@@ -180,16 +228,23 @@ export async function generateSearchAnswer(question: string) {
           }))
           .filter((item) => item.url);
         if (text) {
-          return { text, sources, searched: true as const };
+          return { text, sources, searched: true as const, modelName };
         }
       } catch (error) {
         lastError = error;
         const message = errorMessage(error);
-        if (isQuotaError(error) || isUnavailableError(error)) {
+        if (isModelMissingError(error, modelName)) {
           throw error;
+        }
+        if (isUnavailableError(error) && !message.includes("currently unavailable")) {
+          throw error;
+        }
+        if (isQuotaError(error) || message.includes("currently unavailable")) {
+          continue;
         }
         if (
           !message.includes("400") &&
+          !message.includes("404") &&
           !message.includes("INVALID_ARGUMENT") &&
           !message.includes("not supported")
         ) {
@@ -204,7 +259,7 @@ export async function generateSearchAnswer(question: string) {
     if (!text && lastError) {
       throw lastError;
     }
-    return { text, sources: [], searched: false as const };
+    return { text, sources: [], searched: false as const, modelName };
   });
 }
 

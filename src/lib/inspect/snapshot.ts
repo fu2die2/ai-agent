@@ -2,6 +2,7 @@
  * データログ画面用のスナップショット。
  * どこに何が保存されているかを、秘密情報を除いて返す。
  */
+import { currentUserId } from "@/lib/auth/context";
 import { hasGeminiKey } from "@/lib/ai/client";
 import { asNumberVector } from "@/lib/knowledge/embeddings";
 import { hasNotionConfig, notionPageUrl } from "@/lib/knowledge/notion-client";
@@ -27,7 +28,7 @@ function flowSteps() {
   return [
     { step: "1. ユーザー入力", detail: "ブラウザのチャット。送信後はセッションの messages に入る" },
     { step: "2. Orchestrator", detail: "Gemini が Tool を選ぶ。入出力は session.ioLogs（全発言ぶん）と SSE" },
-    { step: "3. searchKnowledge", detail: "社内文書DBと設計書DBを Notion → チャンク → embedding。本体は PostgreSQL knowledge_chunks" },
+    { step: "3. searchKnowledge", detail: "ユーザーが選んだ Notion 範囲をチャンク → embedding。本体は PostgreSQL knowledge_chunks（userId 分割）" },
     { step: "4. その他 Tool", detail: "calculate はメモリ上、saveMemo は PostgreSQL memos。createNotionPage / appendNotionPage は Notion DB へ書き込み" },
     { step: "5. Verifier / 回答", detail: "session.verification と lastAnswer。会話全体は PostgreSQL chat_sessions" },
   ];
@@ -42,6 +43,7 @@ export async function getInspectSnapshot(): Promise<InspectSnapshot> {
     sessions = await listSessions();
     memos = await listMemos();
     chunks = await prisma.knowledgeChunk.findMany({
+      where: { userId: currentUserId() || "operator" },
       orderBy: [{ documentId: "asc" }, { chunkIndex: "asc" }],
     });
   } catch {

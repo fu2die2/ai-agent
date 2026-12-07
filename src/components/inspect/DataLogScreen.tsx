@@ -87,6 +87,12 @@ export function DataLogScreen() {
             再読み込み
           </button>
           <Link
+            href="/settings"
+            className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50"
+          >
+            設定
+          </Link>
+          <Link
             href="/"
             className="rounded-lg bg-sky-500 px-3 py-1.5 text-sm font-medium text-white"
           >

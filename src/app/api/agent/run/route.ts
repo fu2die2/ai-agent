@@ -4,6 +4,7 @@
  * 画面のチャットは /api/agent/stream を使う。
  */
 import { runAgent } from "@/lib/agent/orchestrator";
+import { withLoggedInUser } from "@/lib/auth/with-user";
 import type { AgentEvent } from "@/types/agent";
 
 export const runtime = "nodejs";
@@ -20,18 +21,20 @@ export async function POST(request: Request) {
     return Response.json({ error: "message は必須です" }, { status: 400 });
   }
 
-  let completed: Extract<AgentEvent, { type: "agent.completed" }>["data"] | null =
-    null;
+  let completed: Extract<AgentEvent, { type: "agent.completed" }>["data"] | null = null;
   let error: string | undefined;
 
-  await runAgent({
-    sessionId: body.sessionId || `session_${Date.now()}`,
-    message,
-    emit: (event) => {
-      if (event.type === "agent.completed") completed = event.data;
-      if (event.type === "agent.error") error = event.data.message;
-    },
+  const wrapped = await withLoggedInUser(async () => {
+    await runAgent({
+      sessionId: body.sessionId || `session_${Date.now()}`,
+      message,
+      emit: (event) => {
+        if (event.type === "agent.completed") completed = event.data;
+        if (event.type === "agent.error") error = event.data.message;
+      },
+    });
   });
+  if (!wrapped.ok) return wrapped.response;
 
   if (error) {
     return Response.json({ error }, { status: 500 });

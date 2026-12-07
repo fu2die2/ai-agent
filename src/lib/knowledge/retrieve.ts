@@ -7,6 +7,7 @@
  *
  * 埋め込みが使えないときは語句検索だけに落とす。
  */
+import { currentUserId } from "../auth/context";
 import { hasGeminiKey } from "../ai/client";
 import { prisma } from "../prisma";
 import type { KnowledgeChunkInput } from "./chunk-types";
@@ -123,7 +124,8 @@ function rankLexical(
 /** 質問に近いチャンクを最大 limit 件返す。searchKnowledge から呼ばれる。 */
 export async function retrieveKnowledge(query: string, limit = 4) {
   await ensureKnowledgeIndex();
-  const rows = await prisma.knowledgeChunk.findMany();
+  const userId = currentUserId() || "operator";
+  const rows = await prisma.knowledgeChunk.findMany({ where: { userId } });
   if (rows.length === 0) {
     return { mode: "lexical" as const, results: [] };
   }

@@ -1,44 +1,52 @@
 # MY HERO AGENT 設計書
 
-最終更新: 2026-11-20（本番タイムアウト対策）
+最終更新: 2026-12-07（定時投稿のテーマをユーザーごとに設定）
 
-このページはアプリの設計正本です。実装を変えたら `docs/design.md` を直し、`npm run docs:sync` で設計書 Notion DB へ反映します。次回の `searchKnowledge` で再インデックスされます。
+このページはアプリの設計正本です。実装を変えたら `docs/design.md` を直し、`npm run docs:sync` で設計書 Notion DB へ反映します。オペレータの Internal トークンで sync します。ユーザーの RAG は各自の選択範囲です。
 
 ## 1. 機能概要
 
-MY HERO AGENT は、チャットから社内 Notion を検索・作成し、計算やメモも行う Web エージェントです。
+MY HERO AGENT は、ログインしたユーザーが自分の Notion を検索・作成し、計算やメモも行う Web エージェントです。
 
-- チャット UI（履歴・Execution Trace・データログ）
+- メール＋パスワードのログイン必須
+- ユーザーごとの Notion 公開 Integration（OAuth）。オペレータの Internal トークンは `docs:sync` 専用
+- 設定画面で RAG 範囲（データベース、またはページツリー）をユーザーが選ぶ。ワークスペース全ページは対象にしない
+- チャット UI（履歴・Execution Trace・データログ）。会話・メモ・チャンクは userId で分割
 - Gemini の function calling で Tool を選択・実行
 - Verifier が最終回答を点検
-- RAG: 社内文書 DB と設計書 DB をチャンクして PostgreSQL に埋め込み
 - Notion へのページ作成・追記・DB プロパティ追加/削除
-- 毎日 02:00 と 11:00 JST に学習 DB へ技術トレンドを各1件作成し、LINE で通知
-- 会話セッションとメモは PostgreSQL
+- 定時の学習投稿は Stripe サブスク契約者のみ。毎日 02:00 と 11:00 JST。テーマはユーザーが設定。LINE 通知は任意
+- Stripe 未設定の開発環境では、従来どおりオペレータ env の学習 DB へ1件書く
 
 ## 2. システム構成
 
 ```mermaid
 flowchart LR
-  Browser["ブラウザ\nAgentStudio /logs"]
+  Browser["ブラウザ\nログイン / 設定 / チャット"]
   Next["Next.js App Router"]
   Gemini["Gemini API"]
-  Notion["Notion API"]
-  PG["PostgreSQL\nchat_sessions / memos / knowledge_chunks"]
+  NotionOAuth["ユーザー Notion OAuth"]
+  NotionOps["オペレータ Internal"]
+  Stripe["Stripe"]
+  PG["PostgreSQL\nusers / rag_sources / chat_sessions / memos / knowledge_chunks"]
 
-  Browser -->|SSE / JSON| Next
+  Browser -->|Cookie JWT| Next
   Next --> Gemini
-  Next --> Notion
+  Next --> NotionOAuth
+  Next --> NotionOps
+  Next --> Stripe
   Next --> PG
-  Notion -->|索引時| PG
+  NotionOAuth -->|索引時| PG
 ```
 
 主なコード:
 
-- UI: `src/components/AgentStudio.tsx`
+- 認証: `src/lib/auth/` / `src/middleware.ts`
+- 設定 UI: `src/components/settings/SettingsScreen.tsx`
 - 実行: `src/lib/agent/orchestrator.ts` / `src/lib/agent/verifier.ts`
 - Tool: `src/lib/tools/registry.ts`
-- RAG: `src/lib/knowledge/`
+- RAG: `src/lib/knowledge/`（RequestContext のトークンと rag_sources）
+- 課金: `src/lib/billing/stripe.ts`
 - 永続化: `src/lib/store/db.ts` / Prisma
 
 ## 3. 処理フロー
@@ -53,9 +61,9 @@ sequenceDiagram
   participant T as Tools
   participant V as Verifier
 
-  U->>UI: メッセージ送信
-  UI->>API: POST SSE
-  API->>O: runAgent
+  U->>UI: ログイン後にメッセージ送信
+  UI->>API: POST SSE（Cookie）
+  API->>O: runAgent（userId + OAuth トークン）
   O->>G: 履歴 + Tool定義
   alt functionCall
     G-->>O: Tool名と引数
@@ -70,83 +78,108 @@ sequenceDiagram
   O-->>UI: agent.completed
 ```
 
-1. ユーザー入力を `chat_sessions.payload.messages` に積む
-2. Gemini が Tool を選ぶ（キー無しはデモプラン）
-3. 許可リストの Tool だけ実行し、結果をモデルへ返す（最大 10 ラウンド）
-4. Verifier が不合格なら一度だけ書き直し
-5. SSE と `ioLogs` に入出力を残す
+1. 未ログインは `/login` へ
+2. ユーザー入力をその人の `chat_sessions.payload.messages` に積む
+3. Gemini が Tool を選ぶ（キー無しはデモプラン）
+4. 許可リストの Tool だけ実行し、結果をモデルへ返す（最大 10 ラウンド）。Notion はユーザーの OAuth トークン
+5. Verifier が不合格なら一度だけ書き直し
+6. SSE と `ioLogs` に入出力を残す
 
 ## 4. ER図
 
-Prisma 上のテーブル。外部キーは無く、会話本文は JSON にまとめる。
-
 ```mermaid
 erDiagram
+  User {
+    string id PK
+    string email
+    string passwordHash
+    string notionAccessTokenEnc
+    string notionWorkspaceName
+    string learningDatabaseId
+    string learningTheme
+    string lineUserId
+    string stripeCustomerId
+    string stripeSubscriptionId
+    string subscriptionStatus
+  }
+  RagSource {
+    string id PK
+    string userId FK
+    string kind
+    string notionId
+    string title
+  }
   ChatSession {
     string id PK
+    string userId
     string title
     datetime updatedAt
     json payload
-    datetime createdAt
   }
   Memo {
     string id PK
+    string userId
     string title
     string content
-    datetime createdAt
   }
   KnowledgeChunk {
     string id PK
+    string userId
     string documentId
     int chunkIndex
     string title
-    string category
-    string source
-    string url
-    string content
-    string keywords
     json embedding
-    string model
     string corpusHash
-    datetime createdAt
   }
+  User ||--o{ RagSource : selects
 ```
 
 `payload` の主なキー: `messages`, `traces`, `toolExecutions`, `eventLog`, `ioLogs`, `lastAnswer`, `verification`
 
+Notion トークンは AES-256-GCM で暗号化して `users.notionAccessTokenEnc` に置く。
+
 ## 5. 画面
 
-- `/` チャット。左履歴、中央会話、右 Execution Trace
-- `/logs` データログ。処理の流れ / 会話の IN-OUT / チャンク / メモ
+- `/login` `/signup` 認証
+- `/` チャット。左履歴、中央会話、右 Execution Trace。設定・ログアウト
+- `/settings` Notion 接続、RAG 範囲、学習 DB、LINE ID、Stripe
+- `/logs` データログ（自分のデータだけ）
 
 ## 6. API
 
-- `POST /api/agent/stream` SSE でエージェント実行（`maxDuration` 120秒。Postgres は serverless 向けに `connection_limit=1`）
-- `POST /api/agent/run` 同期実行（同じく 120秒）
-- `GET /api/sessions` 会話一覧
-- `GET /api/sessions/:id` 会話全文
+ログイン必須（例外: 認証・Cron・Stripe Webhook）。
+
+- `POST /api/auth/signup` `/api/auth/login` `/api/auth/logout` `GET /api/auth/me`
+- `GET /api/notion/connect` `/api/notion/callback` `POST /api/notion/disconnect`
+- `GET|PATCH /api/settings` `PUT /api/settings/sources`
+- `POST /api/billing/checkout` `/api/billing/portal` `POST /api/stripe/webhook`
+- `POST /api/agent/stream` SSE（`maxDuration` 120秒。Postgres は serverless 向けに `connection_limit=1`）
+- `POST /api/agent/run` 同期実行
+- `GET /api/sessions` `GET /api/sessions/:id`
 - `GET|POST /api/memos` / `DELETE /api/memos/:id`
-- `GET /api/inspect` データログ用スナップショット
-- `GET /api/tools` Tool 定義
-- `GET|POST /api/cron/learning-trend` 学習DB定時ジョブ。`Authorization: Bearer CRON_SECRET` 必須。`maxDuration` 120秒
+- `GET /api/inspect`
+- `GET /api/tools`
+- `GET|POST /api/cron/learning-trend` `Authorization: Bearer CRON_SECRET`
 
 ## 7. Tools
 
 | 名前 | 役割 |
 | --- | --- |
-| searchKnowledge | 社内文書 + 設計書 RAG（読み取り） |
+| searchKnowledge | ユーザーが選んだ Notion 範囲の RAG（読み取り） |
 | answerQuestion | 一般事実。Gemini 検索 |
 | calculate | 四則演算 |
-| saveMemo | アプリ内メモ |
-| listNotionPages / listNotionDatabases | 一覧 |
+| saveMemo | アプリ内メモ（自分の行だけ） |
+| listNotionPages / listNotionDatabases | 接続ワークスペースの一覧 |
 | createNotionPage / appendNotionPage | ページ作成・追記。Markdown（太字・コードブロック・ATX見出し。番号付きの直後の箇条書きは入れ子。裸URLと `[text](url)` はリンク）。学習DBへの新規作成は詳しく・実務レベル・長文可・コード解説付きがデフォルト |
 | addNotionDatabaseProperty / removeNotionDatabaseProperty | DB 列の追加・削除 |
 
-RAG 対象は `NOTION_DATABASE_ID`（社内文書）と `NOTION_DESIGN_DATABASE_ID`（設計書）。学習 DB などそれ以外は検索しない。学習 DB へ `createNotionPage` するときは、ユーザー指定がなくても「詳しく」「実務レベルで」「長文でも可」「コード解説付き」で本文を書く。
+学習 DB へ `createNotionPage` するときは、ユーザー指定がなくても「詳しく」「実務レベルで」「長文でも可」「コード解説付き」で本文を書く。
 
 ## 7.1 学習DB定時トレンド
 
-チャットの Orchestrator は使わない。`src/lib/jobs/learning-trend.ts` が Gemini Search でトピックを1件選び、長文を生成して学習 DB に作る。同一の JST 日付+時（例: `2026-11-19-02`）のプレフィックスがあるページがあれば skip。成功・失敗を LINE Messaging API の push で知らせる。
+チャットの Orchestrator は使わない。`src/lib/jobs/learning-trend.ts` が Gemini Search でトピックを1件選び、長文を生成して学習 DB に作る。同一の JST 日付+時（例: `2026-11-19-02`）のプレフィックスがあるページがあれば skip。トピックはユーザーの `learningTheme` に沿う（空ならソフトウェア・AI・Web。オペレータフォールバックは `LEARNING_THEME`）。
+
+Stripe が設定されているときは `subscriptionStatus` が active/trialing かつ学習 DB を選んだユーザーだけを回し、各ユーザーの OAuth トークンとテーマで書く。Stripe 未設定ならオペレータ env の1件（従来動作）。成功・失敗を LINE Messaging API の push で知らせる（ユーザーの `lineUserId` があればそちらへ）。
 
 起動経路:
 
@@ -156,17 +189,18 @@ RAG 対象は `NOTION_DATABASE_ID`（社内文書）と `NOTION_DESIGN_DATABASE_
 
 ## 8. RAG 詳細
 
-1. Notion から本文取得
+1. ユーザーが選んだ DB（collection ID でも data_source ID でも可）、またはページとその子ページ／子 DB から本文取得。同じページは1件にまとめる
 2. チャンク化して embedding（`gemini-embedding-001`）。キーが無ければ語句検索のみ
-3. `knowledge_chunks` に保存。`corpusHash` が同じなら再埋め込みしない
-4. 検索はコサイン類似度 + 日本語の語句スコア
-
-設計を変えたあとは Notion の `last_edited_time` が変わるため、次の検索で再インデックスされる。
+3. `knowledge_chunks` に `userId` 付きで保存。同じユーザーの `corpusHash` が同じなら再埋め込みしない
+4. 検索はコサイン類似度 + 日本語の語句スコア。他ユーザーのチャンクは見ない
 
 ## 9. 環境
 
-- `GEMINI_API_KEY` / `GEMINI_MODEL`
-- `NOTION_TOKEN` / `NOTION_DATABASE_ID` / `NOTION_DESIGN_DATABASE_ID` / `NOTION_LEARNING_DATABASE_ID`
+- `AUTH_SECRET` / `APP_URL`
+- `GEMINI_API_KEY` / `GEMINI_MODEL`（未指定・廃止モデルは `gemini-3.5-flash-lite`。混雑時は `gemini-2.5-flash`。検索ツールの 404/429 は検索なし生成へ。GitHub Actions の定時ジョブも同じ既定モデル）
+- オペレータ: `NOTION_TOKEN` / `NOTION_DATABASE_ID` / `NOTION_DESIGN_DATABASE_ID` / `NOTION_LEARNING_DATABASE_ID` / `LEARNING_THEME`（任意）
+- ユーザー OAuth: `NOTION_OAUTH_CLIENT_ID` / `NOTION_OAUTH_CLIENT_SECRET` / `NOTION_OAUTH_REDIRECT_URI`
+- Stripe: `STRIPE_SECRET_KEY` / `STRIPE_PRICE_ID` / `STRIPE_WEBHOOK_SECRET`
 - `CRON_SECRET` / `LINE_CHANNEL_ACCESS_TOKEN` / `LINE_TO`
 - `DATABASE_URL`（本番は Prisma Postgres。接頭辞 `AI_AGENT_*` も可）
 

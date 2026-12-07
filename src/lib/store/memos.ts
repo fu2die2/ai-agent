@@ -2,6 +2,7 @@
  * メモの永続化（PostgreSQL / Prisma）。
  * saveMemo Tool と /api/memos の両方がここを通る。
  */
+import { requireUserId } from "@/lib/auth/context";
 import { prisma } from "@/lib/prisma";
 import type { Memo } from "@/types/agent";
 
@@ -18,7 +19,9 @@ function toMemo(row: { id: string; title: string; content: string; createdAt: Da
 
 /** メモを新しい順で全部返す。 */
 export async function listMemos(): Promise<Memo[]> {
+  const userId = requireUserId();
   const rows = await prisma.memo.findMany({
+    where: { userId },
     orderBy: { createdAt: "desc" },
   });
   return rows.map(toMemo);
@@ -28,6 +31,7 @@ export async function listMemos(): Promise<Memo[]> {
 export async function saveMemo(input: { title: string; content: string }): Promise<Memo> {
   const row = await prisma.memo.create({
     data: {
+      userId: requireUserId(),
       title: input.title,
       content: input.content,
     },
@@ -38,7 +42,7 @@ export async function saveMemo(input: { title: string; content: string }): Promi
 /** メモを1件 DELETE する。無い id でも Prisma はエラーにせず件数 0 を返す。 */
 export async function deleteMemo(id: string): Promise<boolean> {
   const result = await prisma.memo.deleteMany({
-    where: { id },
+    where: { id, userId: requireUserId() },
   });
   return result.count > 0;
 }

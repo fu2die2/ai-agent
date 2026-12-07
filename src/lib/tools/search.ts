@@ -25,7 +25,7 @@ export async function searchKnowledge(
         results: [],
         mode,
         message:
-          "Notionの社内文書・設計書に一致する文書はありませんでした。一般質問なら answerQuestion を使ってください。",
+          "選択した Notion の範囲に一致する文書はありませんでした。設定の RAG 範囲を確認するか、一般質問なら answerQuestion を使ってください。",
       };
     }
 

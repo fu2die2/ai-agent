@@ -18,6 +18,8 @@ import {
   type PageObjectResponse,
   type RichTextItemResponse,
 } from "@notionhq/client";
+import { getRequestContext } from "@/lib/auth/context";
+import { prisma } from "@/lib/prisma";
 import {
   getNotionClient,
   notionDatabaseId,
@@ -221,9 +223,113 @@ async function fetchDocsFromDataSource(
   return docs;
 }
 
-/** RAG 対象 DB（社内文書 + 設計書）の全ページを KnowledgeDoc にする。 */
+async function pageAsDoc(
+  client: Client,
+  page: PageObjectResponse,
+  corpusLabel: string,
+): Promise<KnowledgeDoc | null> {
+  const body = await blocksToText(client, page.id);
+  const extras = Object.entries(page.properties)
+    .filter(([, property]) => property.type !== "title")
+    .map(([name, property]) => {
+      const value = propertyText(property);
+      return value ? `${name}：${value}` : "";
+    })
+    .filter(Boolean)
+    .join("\n");
+  const content = [extras, body].filter(Boolean).join("\n\n");
+  if (!content) return null;
+  const category =
+    propertyText(findProperty(page.properties, ["カテゴリ", "ジャンル", "category", "genre"])) ||
+    corpusLabel;
+  return {
+    id: page.id,
+    title: titleOf(page),
+    category,
+    source: propertyText(findProperty(page.properties, ["出典", "source"])) || page.url,
+    url: notionPageUrl(page.id, page.url),
+    keywords: keywordsOf(propertyText(findProperty(page.properties, ["キーワード", "keywords", "tags"]))),
+    content,
+    lastEditedTime: page.last_edited_time,
+  };
+}
+
+/** 選択したページとその子ページを再帰的に取る。 */
+async function fetchDocsFromPageTree(
+  client: Client,
+  pageId: string,
+  corpusLabel: string,
+  visited = new Set<string>(),
+): Promise<KnowledgeDoc[]> {
+  if (visited.has(pageId)) return [];
+  visited.add(pageId);
+  const page = await client.pages.retrieve({ page_id: pageId });
+  if (!isFullPage(page) || page.in_trash) return [];
+
+  const docs: KnowledgeDoc[] = [];
+  const doc = await pageAsDoc(client, page, corpusLabel);
+  if (doc) docs.push(doc);
+
+  const blocks = await listChildBlocks(client, pageId);
+  for (const item of blocks) {
+    if (!isFullBlock(item) || item.in_trash) continue;
+    if (item.type === "child_page") {
+      docs.push(...(await fetchDocsFromPageTree(client, item.id, corpusLabel, visited)));
+    }
+    if (item.type === "child_database") {
+      const dataSourceId = await resolveDataSourceId(client, item.id);
+      docs.push(...(await fetchDocsFromDataSource(client, dataSourceId, corpusLabel)));
+    }
+  }
+  return docs;
+}
+
+async function fetchDocsFromSources(
+  client: Client,
+  sources: { kind: string; notionId: string; title: string }[],
+): Promise<KnowledgeDoc[]> {
+  const docs: KnowledgeDoc[] = [];
+  const errors: string[] = [];
+  for (const source of sources) {
+    const label = source.title || "ナレッジ";
+    try {
+      if (source.kind === "page") {
+        docs.push(...(await fetchDocsFromPageTree(client, source.notionId, label)));
+        continue;
+      }
+      const dataSourceId = await resolveDataSourceId(client, source.notionId);
+      docs.push(...(await fetchDocsFromDataSource(client, dataSourceId, label)));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      errors.push(`${label}: ${message}`);
+    }
+  }
+  if (docs.length === 0) {
+    throw new Error(
+      errors.length
+        ? `RAG 対象から本文を取れませんでした。${errors.join(" / ")}`
+        : "RAG 対象から本文付きページを取得できませんでした",
+    );
+  }
+  return docs;
+}
+
+/** ユーザーの RAG 範囲、無ければオペレータの社内文書 + 設計書。 */
 export async function fetchNotionDocs(): Promise<KnowledgeDoc[]> {
   const client = getNotionClient();
+  const context = getRequestContext();
+
+  if (context?.userId && context.userId !== "operator") {
+    const sources = await prisma.ragSource.findMany({
+      where: { userId: context.userId },
+      orderBy: { createdAt: "asc" },
+    });
+    if (sources.length === 0) {
+      throw new Error("RAG の対象が未選択です。設定画面でデータベースまたはページを選んでください");
+    }
+    return fetchDocsFromSources(client, sources);
+  }
+
   const databaseIds = notionRagDatabaseIds();
   if (databaseIds.length === 0) {
     throw new Error("RAG 対象の Notion データベース ID がありません");

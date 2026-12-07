@@ -4,7 +4,7 @@
  * Authorization: Bearer CRON_SECRET が必須。
  */
 import { envExactOrPrefixed } from "@/lib/db-url";
-import { notifyLearningTrendFailure, runLearningTrendJob } from "@/lib/jobs/learning-trend";
+import { notifyLearningTrendFailure, runLearningTrendJobBatch } from "@/lib/jobs/learning-trend";
 
 export const maxDuration = 120;
 
@@ -21,8 +21,9 @@ async function handle(request: Request) {
   }
 
   try {
-    const result = await runLearningTrendJob();
-    return Response.json(result);
+    const result = await runLearningTrendJobBatch();
+    const status = result.errors.length > 0 && result.results.length === 0 ? 500 : 200;
+    return Response.json(result, { status });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     try {

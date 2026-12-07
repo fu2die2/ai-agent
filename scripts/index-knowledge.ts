@@ -3,13 +3,13 @@
  *
  *   npm run knowledge:index
  *
- * 未実行でも検索時に自動で走るが、初回はここで確認した方が失敗原因が見やすい。
+ * オペレータの Internal トークン用。ユーザー分はチャット検索時に自動で走る。
  */
+import { runWithContext } from "../src/lib/auth/context";
 import { ensureKnowledgeIndex } from "../src/lib/knowledge/indexer";
 
-/** インデックスを実行し、作成したか既存利用かを標準出力に出す。 */
 async function main() {
-  const result = await ensureKnowledgeIndex();
+  const result = await runWithContext({ userId: "operator" }, () => ensureKnowledgeIndex());
   console.log(
     result.indexed
       ? `RAGインデックスを作成しました: ${result.count} チャンク (${result.model})`

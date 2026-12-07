@@ -5,6 +5,7 @@
  * メモと同じ PostgreSQL に置く。
  */
 import { Prisma } from "@prisma/client";
+import { requireUserId } from "@/lib/auth/context";
 import { prisma } from "@/lib/prisma";
 import type { SessionRecord, SessionSummary } from "@/types/agent";
 
@@ -75,8 +76,10 @@ function toSession(row: { id: string; title: string; updatedAt: Date; payload: P
 
 /** サイドバー用の会話一覧。新しい順。 */
 export async function listSessions(): Promise<SessionSummary[]> {
+  const userId = requireUserId();
   return withChatSessions(async () => {
     const rows = await prisma.chatSession.findMany({
+      where: { userId },
       orderBy: { updatedAt: "desc" },
       select: { id: true, title: true, updatedAt: true },
     });
@@ -90,9 +93,11 @@ export async function listSessions(): Promise<SessionSummary[]> {
 
 /** 会話 ID で1件取る。履歴クリック時。 */
 export async function getSession(id: string): Promise<SessionRecord | null> {
+  const userId = requireUserId();
   return withChatSessions(async () => {
     const row = await prisma.chatSession.findUnique({ where: { id } });
-    return row ? toSession(row) : null;
+    if (!row || row.userId !== userId) return null;
+    return toSession(row);
   });
 }
 
@@ -110,11 +115,17 @@ export async function saveSession(session: SessionRecord) {
     }),
   ) as Prisma.InputJsonValue;
 
-  await withChatSessions(() =>
-    prisma.chatSession.upsert({
+  const userId = requireUserId();
+  await withChatSessions(async () => {
+    const existing = await prisma.chatSession.findUnique({ where: { id: session.id } });
+    if (existing && existing.userId !== userId) {
+      throw new Error("この会話は別のユーザーのものです");
+    }
+    await prisma.chatSession.upsert({
       where: { id: session.id },
       create: {
         id: session.id,
+        userId,
         title: session.title,
         updatedAt: new Date(session.updatedAt),
         payload,
@@ -124,6 +135,6 @@ export async function saveSession(session: SessionRecord) {
         updatedAt: new Date(session.updatedAt),
         payload,
       },
-    }),
-  );
+    });
+  });
 }

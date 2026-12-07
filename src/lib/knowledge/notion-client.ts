@@ -2,8 +2,10 @@
  * Notion SDK の接続だけを担う。
  * 読み取り（notion.ts）と書き込み（notion-write.ts）の両方から使う。
  * ここに他の knowledge モジュールを import しない（循環参照を防ぐ）。
+ * ログイン中はユーザーの OAuth トークン、CLI は Internal Integration。
  */
-import { Client, extractDatabaseId, isFullDatabase } from "@notionhq/client";
+import { Client, extractDatabaseId, isFullDataSource, isFullDatabase } from "@notionhq/client";
+import { getRequestContext } from "@/lib/auth/context";
 
 /** 接頭辞なし、または AI_AGENT_NOTION_TOKEN のように接頭辞付きの値を取る。 */
 function envExactOrPrefixed(name: string) {
@@ -47,13 +49,17 @@ export function notionRagDatabaseIds() {
   return [...new Set(ids)];
 }
 
-/** 書き込みに必要なトークンがあるか。 */
+/** 書き込みに必要なトークンがあるか。ログイン中は OAuth、それ以外は Internal。 */
 export function hasNotionToken() {
+  const context = getRequestContext();
+  if (context?.userId) return Boolean(context.notionAccessToken);
   return Boolean(notionToken());
 }
 
-/** 社内ナレッジ検索に必要なトークンと DB ID が揃っているか。 */
+/** 社内ナレッジ検索に必要なトークンがあるか。RAG 範囲はユーザー設定側で見る。 */
 export function hasNotionConfig() {
+  const context = getRequestContext();
+  if (context?.userId) return Boolean(context.notionAccessToken);
   return Boolean(notionToken() && notionRagDatabaseIds().length > 0);
 }
 
@@ -69,6 +75,13 @@ export function notionPageUrl(pageId: string, pageUrl?: string) {
 
 /** 認証済み Notion SDK クライアント。書き込みはトークンだけあればよい。 */
 export function getNotionClient() {
+  const context = getRequestContext();
+  if (context?.userId) {
+    if (!context.notionAccessToken) {
+      throw new Error("Notion が未接続です。設定画面から OAuth で接続してください");
+    }
+    return new Client({ auth: context.notionAccessToken });
+  }
   if (!hasNotionToken()) {
     throw new Error(
       "NOTION_TOKEN がありません。ローカルは .env.local、本番は Vercel の Environment Variables に設定してください",
@@ -77,11 +90,19 @@ export function getNotionClient() {
   return new Client({ auth: notionToken() });
 }
 
-/** データベース ID から、行一覧・作成に使う data_source_id を1つ取る。 */
+/** データベース ID または data_source ID から、行一覧・作成に使う data_source_id を取る。 */
 export async function resolveDataSourceId(client: Client, databaseId = notionDatabaseId()) {
   const id = extractDatabaseId(databaseId) ?? databaseId.trim();
   if (!id) {
     throw new Error("データベース ID が空です");
+  }
+  try {
+    const dataSource = await client.dataSources.retrieve({ data_source_id: id });
+    if (isFullDataSource(dataSource)) {
+      return dataSource.id;
+    }
+  } catch {
+    // コレクション（database）ID の可能性がある
   }
   const database = await client.databases.retrieve({ database_id: id });
   if (!isFullDatabase(database) || database.data_sources.length === 0) {

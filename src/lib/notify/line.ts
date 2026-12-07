@@ -19,10 +19,10 @@ export function hasLineConfig() {
   return Boolean(lineToken() && lineTo());
 }
 
-/** 1通のテキストメッセージを LINE_TO へ送る。未設定なら何もしない。 */
-export async function pushLineText(text: string) {
+/** 1通のテキストメッセージを送る。to 省略時は LINE_TO。未設定なら何もしない。 */
+export async function pushLineText(text: string, toOverride?: string) {
   const token = lineToken();
-  const to = lineTo();
+  const to = toOverride?.trim() || lineTo();
   if (!token || !to) {
     return { sent: false as const, skipped: true as const };
   }

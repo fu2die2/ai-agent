@@ -51,6 +51,7 @@ export function AgentStudio() {
   const [running, setRunning] = useState(false);
   const [summary, setSummary] = useState<AgentRunSummary | null>(null);
   const [verification, setVerification] = useState<VerificationResult | null>(null);
+  const [email, setEmail] = useState("");
 
   /** 左の履歴を /api/sessions から取り直す。空応答や HTML エラーでは落とさない。 */
   const refreshSessions = useCallback(async () => {
@@ -68,6 +69,12 @@ export function AgentStudio() {
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void refreshSessions();
+    void fetch("/api/auth/me")
+      .then((response) => response.json())
+      .then((json: { user?: { email?: string } }) => {
+        setEmail(json.user?.email ?? "");
+      })
+      .catch(() => undefined);
   }, [refreshSessions]);
 
   /** 履歴の1件を開き、メッセージと Trace を復元する。 */
@@ -315,8 +322,14 @@ export function AgentStudio() {
       <Sidebar
         sessions={sessions}
         currentId={sessionId}
+        email={email}
         onSelect={(id) => void loadSession(id)}
         onNew={startNew}
+        onLogout={() => {
+          void fetch("/api/auth/logout", { method: "POST" }).then(() => {
+            window.location.href = "/login";
+          });
+        }}
       />
       <main className="flex min-w-0 flex-1 flex-col">
         <header className="flex items-center justify-between border-b border-slate-200 bg-white px-6 py-4">
@@ -326,6 +339,12 @@ export function AgentStudio() {
           </div>
           <div className="flex items-center gap-3">
             <p className="text-xs text-slate-400">Orchestrator → Tools → Verifier</p>
+            <Link
+              href="/settings"
+              className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-50"
+            >
+              設定
+            </Link>
             <Link
               href="/logs"
               className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-50"

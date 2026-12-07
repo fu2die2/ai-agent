@@ -2,7 +2,7 @@
 
 Next.js 16 で動く AI エージェントのポートフォリオ用 MVP です。ユーザー指示を Backend の Orchestrator が受け取り、許可された Tool だけを実行し、Verifier が結果を検証します。
 
-モデルは Google Gemini（無料枠の `gemini-3.5-flash-lite`）です。混雑や上限時は別モデルへ自動で切り替えます。
+モデルは Google Gemini（既定は `gemini-3.5-flash-lite`）です。混雑・上限・廃止モデルは次の候補へ切り替えます。
 
 ## できること
 

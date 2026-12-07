@@ -23,7 +23,7 @@ export const toolDefinitions: ToolDefinition[] = [
   {
     name: "searchKnowledge",
     description:
-      "Notionの社内文書DBと設計書DBをチャンクして検索する。就業規則・売上・資産・アプリ設計など。一般雑学には使わない。結果の citation / url は回答の出典リンクに使う。",
+      "ユーザーが設定で選んだ Notion のデータベース／ページツリーをチャンクして検索する。一般雑学には使わない。結果の citation / url は回答の出典リンクに使う。",
     parameters: {
       type: "object",
       properties: {

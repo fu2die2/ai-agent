@@ -1,5 +1,5 @@
 // PostgreSQL 上のテーブル定義。
-// メモと、Notion から作ったナレッジチャンク（本文 + 埋め込み JSON）を持つ。
+// ユーザー単位の会話・メモ・RAG チャンクと、Notion OAuth / Stripe 契約を持つ。
 
 generator client {
   provider = "prisma-client-js"
@@ -10,32 +10,67 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-// チャット履歴。Vercel ではローカルファイルが書けないので Postgres に置く。
+model User {
+  id                     String   @id @default(cuid())
+  email                  String   @unique
+  passwordHash           String
+  notionAccessTokenEnc   String?
+  notionWorkspaceId      String   @default("")
+  notionWorkspaceName    String   @default("")
+  learningDatabaseId     String   @default("")
+  learningTheme          String   @default("")
+  lineUserId             String   @default("")
+  stripeCustomerId       String?  @unique
+  stripeSubscriptionId   String?
+  subscriptionStatus     String   @default("inactive")
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+  ragSources             RagSource[]
+
+  @@map("users")
+}
+
+model RagSource {
+  id        String   @id @default(cuid())
+  userId    String
+  kind      String
+  notionId  String
+  title     String
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, kind, notionId])
+  @@index([userId])
+  @@map("rag_sources")
+}
+
 model ChatSession {
   id        String   @id
+  userId    String   @default("operator")
   title     String
   updatedAt DateTime
   payload   Json
   createdAt DateTime @default(now())
 
   @@index([updatedAt])
+  @@index([userId, updatedAt])
   @@map("chat_sessions")
 }
 
-// エージェントが「メモに保存して」で書く行。saveMemo Tool と /api/memos が使う。
 model Memo {
   id        String   @id @default(cuid())
+  userId    String   @default("operator")
   title     String
   content   String
   createdAt DateTime @default(now())
 
+  @@index([userId])
   @@map("memos")
 }
 
-// RAG の検索単位。1 Notion ページが複数行になることもある。
-// embedding は float 配列の JSON（この環境に pgvector が無いため）。
 model KnowledgeChunk {
   id         String   @id
+  userId     String   @default("operator")
   documentId String
   chunkIndex Int
   title      String
@@ -46,11 +81,11 @@ model KnowledgeChunk {
   keywords   String   @default("")
   embedding  Json
   model      String
-  // Notion の last_edited_time から作ったハッシュ。同じなら再埋め込みしない
   corpusHash String
   createdAt  DateTime @default(now())
 
   @@index([documentId])
   @@index([corpusHash])
+  @@index([userId])
   @@map("knowledge_chunks")
 }

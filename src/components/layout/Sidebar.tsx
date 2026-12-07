@@ -4,12 +4,14 @@ import type { SessionSummary } from "@/types/agent";
 type Props = {
   sessions: SessionSummary[];
   currentId: string | null;
+  email?: string;
   onSelect: (id: string) => void;
   onNew: () => void;
+  onLogout?: () => void;
 };
 
 /** 左カラム。新規会話ボタンと保存済みセッション一覧。 */
-export function Sidebar({ sessions, currentId, onSelect, onNew }: Props) {
+export function Sidebar({ sessions, currentId, email, onSelect, onNew, onLogout }: Props) {
   return (
     <aside className="flex h-full w-[260px] shrink-0 flex-col border-r border-slate-200 bg-white">
       <div className="flex items-center justify-between px-4 py-4">
@@ -54,6 +56,24 @@ export function Sidebar({ sessions, currentId, onSelect, onNew }: Props) {
             </button>
           ))
         )}
+      </div>
+      <div className="border-t border-slate-200 px-3 py-3 pb-10">
+        {email ? <p className="truncate px-1 text-xs text-slate-400">{email}</p> : null}
+        <a
+          href="/settings"
+          className="mt-2 block rounded-lg px-3 py-2 text-sm text-slate-600 hover:bg-slate-50"
+        >
+          設定
+        </a>
+        {onLogout ? (
+          <button
+            type="button"
+            onClick={onLogout}
+            className="w-full rounded-lg px-3 py-2 text-left text-sm text-slate-500 hover:bg-slate-50"
+          >
+            ログアウト
+          </button>
+        ) : null}
       </div>
     </aside>
   );

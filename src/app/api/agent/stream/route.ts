@@ -6,6 +6,8 @@
  * runtime は nodejs（Prisma / Notion SDK を使うため Edge にはしない）。
  */
 import { runAgent } from "@/lib/agent/orchestrator";
+import { runWithContext } from "@/lib/auth/context";
+import { withLoggedInUser } from "@/lib/auth/with-user";
 import type { AgentEvent } from "@/types/agent";
 
 export const runtime = "nodejs";
@@ -22,13 +24,14 @@ export async function POST(request: Request) {
     return Response.json({ error: "message は必須です" }, { status: 400 });
   }
 
+  const auth = await withLoggedInUser(async (_user, context) => context);
+  if (!auth.ok) return auth.response;
+  const requestContext = auth.result;
+
   const encoder = new TextEncoder();
   const stream = new ReadableStream({
-    /** 購読が始まったらエージェントを走らせ、終わったらストリームを閉じる。 */
     async start(controller) {
-      /** Orchestrator からの1イベントを SSE フレームにして送る。 */
       const emit = (event: AgentEvent) => {
-        // SSE の1イベント。空行で区切るのが仕様
         controller.enqueue(
           encoder.encode(
             `event: ${event.type}\ndata: ${JSON.stringify(event.data)}\n\n`,
@@ -36,11 +39,13 @@ export async function POST(request: Request) {
         );
       };
       try {
-        await runAgent({
-          sessionId: body.sessionId || `session_${Date.now()}`,
-          message,
-          emit,
-        });
+        await runWithContext(requestContext, () =>
+          runAgent({
+            sessionId: body.sessionId || `session_${Date.now()}`,
+            message,
+            emit,
+          }),
+        );
       } catch (error) {
         const messageText = error instanceof Error ? error.message : "エージェント実行に失敗しました";
         emit({ type: "agent.error", data: { message: messageText } });
