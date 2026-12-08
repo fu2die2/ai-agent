@@ -38,6 +38,9 @@ const RETIRED_MODELS = [
   "gemini-pro",
 ];
 
+/** 無料枠の RPM/RPD をすぐ埋める・混雑しやすいモデル。希望に指定されても使わない。 */
+const SKIPPED_MODELS = ["gemini-3.8-flash"];
+
 const RETRIES_ON_UNAVAILABLE = 3;
 
 /** GEMINI_API_KEY があるか。無いと Orchestrator はデモプランになる。 */
@@ -45,26 +48,32 @@ export function hasGeminiKey() {
   return Boolean(process.env.GEMINI_API_KEY);
 }
 
-/** 希望モデル名。未指定・廃止モデルなら 3.5-flash-lite。 */
+/** 希望モデル名。未指定・廃止・スキップ対象なら 3.5-flash-lite。 */
 export function getModel() {
   const preferred = process.env.GEMINI_MODEL?.trim();
-  if (preferred && !isListedRetired(preferred)) {
+  if (preferred && !isUnusableModel(preferred)) {
     return preferred;
   }
   return DEFAULT_MODEL;
 }
 
-function isListedRetired(modelName: string) {
+function matchesModelList(modelName: string, list: string[]) {
   const name = modelName.replace(/^models\//, "");
-  return RETIRED_MODELS.some(
-    (retired) => name === retired || name.startsWith(`${retired}-`),
-  );
+  return list.some((item) => name === item || name.startsWith(`${item}-`));
 }
 
-/** 希望モデルを先頭に、廃止モデルと重複を除いたフォールバック順。 */
+function isListedRetired(modelName: string) {
+  return matchesModelList(modelName, RETIRED_MODELS);
+}
+
+function isUnusableModel(modelName: string) {
+  return isListedRetired(modelName) || matchesModelList(modelName, SKIPPED_MODELS);
+}
+
+/** 希望モデルを先頭に、廃止・スキップ対象と重複を除いたフォールバック順。 */
 function modelCandidates() {
   const preferred = getModel();
-  return [...new Set([preferred, ...FALLBACK_MODELS])].filter((model) => !isListedRetired(model));
+  return [...new Set([preferred, ...FALLBACK_MODELS])].filter((model) => !isUnusableModel(model));
 }
 
 /** unknown な catch 値を文字列にする。 */
