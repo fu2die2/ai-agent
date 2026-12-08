@@ -5,6 +5,7 @@
  * 希望モデル → フォールバック一覧の順で試し、503 は短くリトライする。
  * エージェントの function calling と、一般質問の Google Search もここ。
  */
+import { setDefaultResultOrder } from "node:dns";
 import {
   GoogleGenerativeAI,
   type Content,
@@ -12,6 +13,13 @@ import {
   type GenerativeModel,
   type Tool,
 } from "@google/generative-ai";
+
+/** GitHub Actions など IPv6 先行の環境で Google API の fetch failed を避ける。 */
+try {
+  setDefaultResultOrder("ipv4first");
+} catch {
+  // 古い Node では未対応
+}
 
 let client: GoogleGenerativeAI | null = null;
 
@@ -30,7 +38,7 @@ const RETIRED_MODELS = [
   "gemini-pro",
 ];
 
-const RETRIES_ON_UNAVAILABLE = 2;
+const RETRIES_ON_UNAVAILABLE = 3;
 
 /** GEMINI_API_KEY があるか。無いと Orchestrator はデモプランになる。 */
 export function hasGeminiKey() {
@@ -109,9 +117,35 @@ function isModelMissingError(error: unknown, modelName: string) {
   );
 }
 
+/** DNS / TLS / 一時切断など。同じモデルを待って再試行する。 */
+export function isNetworkError(error: unknown) {
+  const message = errorMessage(error).toLowerCase();
+  const cause =
+    error instanceof Error && error.cause instanceof Error
+      ? error.cause.message.toLowerCase()
+      : "";
+  const text = `${message} ${cause}`;
+  return (
+    text.includes("fetch failed") ||
+    text.includes("econnreset") ||
+    text.includes("etimedout") ||
+    text.includes("eai_again") ||
+    text.includes("enotfound") ||
+    text.includes("socket hang up") ||
+    text.includes("network") ||
+    text.includes("und_err") ||
+    text.includes("other side closed")
+  );
+}
+
 /** フォールバック対象のエラーか。 */
 function isRetryableError(error: unknown) {
-  return isQuotaError(error) || isUnavailableError(error) || isRetiredModelError(error);
+  return (
+    isQuotaError(error) ||
+    isUnavailableError(error) ||
+    isRetiredModelError(error) ||
+    isNetworkError(error)
+  );
 }
 
 /** 指定ミリ秒待つ。503 リトライの間隔用。 */
@@ -174,8 +208,15 @@ async function withModelFallback<T>(run: (modelName: string) => Promise<T>): Pro
         if (isUnavailableError(error) && errorMessage(error).includes("currently unavailable")) {
           break;
         }
-        if (isUnavailableError(error) && attempt < RETRIES_ON_UNAVAILABLE) {
-          await sleep(700 * (attempt + 1));
+        if (
+          (isUnavailableError(error) || isNetworkError(error)) &&
+          attempt < RETRIES_ON_UNAVAILABLE
+        ) {
+          console.warn(
+            `Gemini 一時失敗 (${modelName}, ${attempt + 1}/${RETRIES_ON_UNAVAILABLE + 1}):`,
+            errorMessage(error),
+          );
+          await sleep(1000 * (attempt + 1));
           continue;
         }
         if (!isRetryableError(error)) {
@@ -234,6 +275,9 @@ export async function generateSearchAnswer(question: string) {
         lastError = error;
         const message = errorMessage(error);
         if (isModelMissingError(error, modelName)) {
+          throw error;
+        }
+        if (isNetworkError(error)) {
           throw error;
         }
         if (isUnavailableError(error) && !message.includes("currently unavailable")) {

@@ -1,6 +1,6 @@
 # MY HERO AGENT 設計書
 
-最終更新: 2026-12-08（定時ジョブは Stripe 未設定なら DATABASE_URL なしで動く）
+最終更新: 2026-12-08（Gemini の fetch failed をリトライ）
 
 このページはアプリの設計正本です。実装を変えたら `docs/design.md` を直し、`npm run docs:sync` で設計書 Notion DB へ反映します。オペレータの Internal トークンで sync します。ユーザーの RAG は各自の選択範囲です。
 
@@ -197,7 +197,7 @@ Stripe が設定されているときは `subscriptionStatus` が active/trialin
 ## 9. 環境
 
 - `AUTH_SECRET` / `APP_URL`
-- `GEMINI_API_KEY` / `GEMINI_MODEL`（未指定・廃止モデルは `gemini-3.5-flash-lite`。混雑時は `gemini-2.5-flash`。検索ツールの 404/429 は検索なし生成へ。GitHub Actions の定時ジョブも同じ既定モデル）
+- `GEMINI_API_KEY` / `GEMINI_MODEL`（未指定・廃止モデルは `gemini-3.5-flash-lite`。混雑時は `gemini-2.5-flash`。検索ツールの 404/429 は検索なし生成へ。`fetch failed` は短く再試行。GitHub Actions の定時ジョブも同じ既定モデル）
 - オペレータ: `NOTION_TOKEN` / `NOTION_DATABASE_ID` / `NOTION_DESIGN_DATABASE_ID` / `NOTION_LEARNING_DATABASE_ID` / `LEARNING_THEME`（任意）
 - ユーザー OAuth: `NOTION_OAUTH_CLIENT_ID` / `NOTION_OAUTH_CLIENT_SECRET` / `NOTION_OAUTH_REDIRECT_URI`
 - Stripe: `STRIPE_SECRET_KEY` / `STRIPE_PRICE_ID` / `STRIPE_WEBHOOK_SECRET`
