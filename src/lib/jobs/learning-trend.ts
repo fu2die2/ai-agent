@@ -5,7 +5,6 @@
  */
 import { getRequestContext, runWithContext } from "@/lib/auth/context";
 import { decryptSecret } from "@/lib/auth/crypto";
-import { isPaidSubscriber } from "@/lib/auth/user";
 import { generateSearchAnswer, hasGeminiKey } from "@/lib/ai/client";
 import { hasStripeConfig } from "@/lib/billing/stripe";
 import {
@@ -14,7 +13,6 @@ import {
   resolveLearningDatabaseId,
 } from "@/lib/knowledge/notion-write";
 import { hasLineConfig, pushLineText } from "@/lib/notify/line";
-import { prisma } from "@/lib/prisma";
 
 export type LearningTrendResult =
   | { status: "skipped"; reason: string; date: string; userId?: string }
@@ -209,13 +207,18 @@ export async function runLearningTrendJob(options?: {
   };
 }
 
-/** 有料ユーザーを回す。Stripe 未設定なら従来どおりオペレータ1件。 */
+function isPaidSubscriber(status: string) {
+  return status === "active" || status === "trialing";
+}
+
+/** 有料ユーザーを回す。Stripe 未設定なら従来どおりオペレータ1件。DB は有料パスだけ読む。 */
 export async function runLearningTrendJobBatch(): Promise<LearningTrendBatch> {
   if (!hasStripeConfig()) {
     const result = await runLearningTrendJob({ userId: "operator" });
     return { results: [result], errors: [] };
   }
 
+  const { prisma } = await import("@/lib/prisma");
   const users = await prisma.user.findMany({
     where: {
       notionAccessTokenEnc: { not: null },

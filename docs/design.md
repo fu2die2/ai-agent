@@ -1,6 +1,6 @@
 # MY HERO AGENT 設計書
 
-最終更新: 2026-12-07（定時投稿のテーマをユーザーごとに設定）
+最終更新: 2026-12-08（定時ジョブは Stripe 未設定なら DATABASE_URL なしで動く）
 
 このページはアプリの設計正本です。実装を変えたら `docs/design.md` を直し、`npm run docs:sync` で設計書 Notion DB へ反映します。オペレータの Internal トークンで sync します。ユーザーの RAG は各自の選択範囲です。
 
@@ -184,7 +184,7 @@ Stripe が設定されているときは `subscriptionStatus` が active/trialin
 起動経路:
 
 - Vercel Cron（`vercel.json`、毎日 UTC 17:00 と 02:00 = JST 2:00 と 11:00）
-- GitHub Actions（Hobby の 10 秒制限の保険。同じ時刻）
+- GitHub Actions（Hobby の 10 秒制限の保険。同じ時刻。Stripe / DATABASE_URL が無いときはオペレータ env のみ）
 - ローカル `npm run learning:trend`
 
 ## 8. RAG 詳細
